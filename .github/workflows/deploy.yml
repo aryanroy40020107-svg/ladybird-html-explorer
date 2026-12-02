@@ -1,0 +1,65 @@
+name: Build and Deploy Ladybird Explorer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout script repository
+        uses: actions/checkout@v4
+
+      - name: Sparse-checkout Ladybird Milestones (2023 -> 2024 -> Latest)
+        run: |
+          mkdir -p /tmp/repos
+          git clone --filter=blob:none --sparse https://github.com/LadybirdBrowser/ladybird.git /tmp/ladybird-src
+          git -C /tmp/ladybird-src sparse-checkout set \
+            AK \
+            Libraries/LibCore \
+            Libraries/LibIPC \
+            Libraries/LibHTTP \
+            Libraries/LibTLS \
+            Libraries/LibCrypto \
+            Libraries/LibURL \
+            Libraries/LibUnicode \
+            Libraries/LibTextCodec \
+            Libraries/LibWeb \
+            Libraries/LibJS \
+            Libraries/LibWasm \
+            Libraries/LibGfx \
+            Libraries/LibMedia \
+            Services/WebContent \
+            Services/RequestServer \
+            Services/ImageDecoder
+
+          C2023=$(git -C /tmp/ladybird-src rev-list -n 1 --before="2023-10-01" HEAD)
+          C2024=$(git -C /tmp/ladybird-src rev-list -n 1 --before="2024-10-01" HEAD)
+          CLATEST=$(git -C /tmp/ladybird-src rev-parse HEAD)
+
+          for PAIR in "$C2023:ladybird-2023" "$C2024:ladybird-2024" "$CLATEST:ladybird-latest"; do
+            SHA="${PAIR%%:*}"
+            DST="${PAIR##*:}"
+            if [ -n "$SHA" ]; then
+              git -C /tmp/ladybird-src archive "$SHA" | (mkdir -p "/tmp/repos/$DST" && tar -x -C "/tmp/repos/$DST")
+            fi
+          done
+
+      - name: Generate Multi-Version Clickable HTML
+        run: |
+          python3 build_html.py /tmp/repos /tmp/site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
